@@ -24,9 +24,9 @@ This is an early, local prototype—not an AI chat app or a released RAG/MCP int
 | Environment | Status |
 |---|---|
 | Current app, Intel x86_64, macOS 26.3.2 | App launched; project creation, checkpoint save and persistence after relaunch manually exercised |
-| Current app, Universal binary | Not yet verified; a separate disposable spike built both slices |
+| Current app, Universal binary | x86_64 + arm64 slices built; `lipo` and ad-hoc signature checks pass; only x86_64 runtime-tested |
 | Current app, Apple Silicon arm64 | Not yet runtime-tested |
-| Minimum macOS version | Not yet established |
+| Mach-O deployment metadata | x86_64 10.13, arm64 11.0; runtime at either floor is untested |
 
 A build containing an arm64 slice is not evidence of runtime compatibility on Apple Silicon. No signed or notarized installer is provided.
 
