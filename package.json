@@ -7,11 +7,11 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": ". \"$HOME/.cargo/env\" && tauri",
+    "tauri": "if [ -x \"$HOME/.cargo/bin/cargo\" ]; then PATH=\"$HOME/.cargo/bin:$PATH\"; export PATH; fi; tauri",
     "typecheck": "tsc --noEmit",
     "e2e": "playwright test",
     "audit:public": "./scripts/audit-public.sh",
-    "test:rust": ". \"$HOME/.cargo/env\" && cargo fmt --all -- --check && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings",
+    "test:rust": "if [ -x \"$HOME/.cargo/bin/cargo\" ]; then PATH=\"$HOME/.cargo/bin:$PATH\"; export PATH; fi; cargo fmt --all -- --check && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings",
     "test": "npm run typecheck && npm run e2e && npm run test:rust",
     "verify": "npm run typecheck && npm run build && npm test"
   },
