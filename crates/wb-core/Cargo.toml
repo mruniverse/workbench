@@ -1,0 +1,14 @@
+[package]
+name = "wb-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Local SQLite core for Workbench: projects, activity events and UI state."
+
+[dependencies]
+# Bundled SQLite keeps the engine version (STRICT tables, RETURNING, FTS5) identical on every target.
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
