@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isBlocked, isProjectStatus } from "../domain/projects";
-import { PortError, toPortError } from "./errors";
+import { PortError, toKnowledgeError, toPortError } from "./errors";
 import {
   DEFAULT_UI_STATE,
   PROJECT_TABS,
@@ -14,6 +14,9 @@ import {
   type ProjectPatch,
   type UiState,
   type WorkbenchPort,
+  type KnowledgeHit,
+  type KnowledgeNote,
+  type KnowledgeStatus,
 } from "./types";
 
 type Raw = Record<string, unknown>;
@@ -98,11 +101,50 @@ function decodeUiState(value: unknown): UiState {
   return { view, tab, selectedProjectId: optional(raw.selectedProjectId, id) };
 }
 
-async function call(command: string, args?: Record<string, unknown>): Promise<unknown> {
+function count(value: unknown): number {
+  const n = num(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : malformed();
+}
+
+function decodeKnowledgeStatus(value: unknown): KnowledgeStatus {
+  const raw = record(value);
+  const kind = raw.kind;
+  if (kind === "unlinked") return { kind };
+  const folderName = str(raw.folderName);
+  if (!folderName || folderName.includes("/") || folderName === "." || folderName === "..") malformed();
+  if (kind === "not_indexed" || kind === "unavailable") return { kind, folderName };
+  if (kind === "empty" || kind === "ready") {
+    const noteCount = count(raw.noteCount);
+    if ((kind === "empty") !== (noteCount === 0)) malformed();
+    return { kind, folderName, indexedAt: count(raw.indexedAt), noteCount, skippedCount: count(raw.skippedCount) };
+  }
+  return malformed();
+}
+
+function source(value: unknown) {
+  const raw = record(value);
+  const relativePath = str(raw.relativePath);
+  if (relativePath.split("/").some((part) => !part || part === "." || part === "..")) malformed();
+  return { raw, id: str(raw.id), title: str(raw.title), relativePath };
+}
+
+function decodeHit(value: unknown): KnowledgeHit {
+  const { raw, ...item } = source(value);
+  return { ...item, heading: raw.heading === null ? null : str(raw.heading), snippet: str(raw.snippet) };
+}
+
+function decodeNote(value: unknown): KnowledgeNote {
+  const { raw, ...item } = source(value);
+  return { ...item, text: str(raw.text) };
+}
+
+async function call(
+  command: string, args?: Record<string, unknown>, normalize: typeof toKnowledgeError = toPortError,
+): Promise<unknown> {
   try {
     return await invoke<unknown>(command, args);
   } catch (error) {
-    throw toPortError(error);
+    throw normalize(error);
   }
 }
 
@@ -129,5 +171,17 @@ export function createTauriPort(): WorkbenchPort {
     setUiState: async (state) => {
       await call("set_ui_state", { state });
     },
+    knowledgeStatus: async (id) => decodeKnowledgeStatus(await call("knowledge_status", { id }, toKnowledgeError)),
+    linkKnowledgeFolder: async (id) => {
+      const value = await call("link_knowledge_folder", { id }, toKnowledgeError);
+      return value === null ? null : decodeKnowledgeStatus(value);
+    },
+    unlinkKnowledgeFolder: async (id) => decodeKnowledgeStatus(await call("unlink_knowledge_folder", { id }, toKnowledgeError)),
+    reindexKnowledge: async (id) => decodeKnowledgeStatus(await call("reindex_knowledge", { id }, toKnowledgeError)),
+    searchKnowledge: async (id, query) => {
+      const value = await call("search_knowledge", { id, query }, toKnowledgeError);
+      return Array.isArray(value) ? value.map(decodeHit) : malformed();
+    },
+    readKnowledgeNote: async (id, noteId) => decodeNote(await call("read_knowledge_note", { id, noteId }, toKnowledgeError)),
   };
 }

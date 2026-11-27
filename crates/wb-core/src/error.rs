@@ -4,7 +4,7 @@ use serde::Serialize;
 
 /// Stable error codes for the IPC boundary. They never carry user content or SQL details.
 ///
-/// Serializes as `{"code": "validation" | "not_found" | "storage"}`.
+/// Serializes to a single stable `code` field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum CoreError {
@@ -14,6 +14,11 @@ pub enum CoreError {
     NotFound,
     /// SQLite or the filesystem failed; any open transaction was rolled back.
     Storage,
+    FolderConflict,
+    FolderUnavailable,
+    IndexLimit,
+    SourceChanged,
+    KnowledgeBusy,
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;
@@ -24,6 +29,11 @@ impl fmt::Display for CoreError {
             Self::Validation => "validation",
             Self::NotFound => "not_found",
             Self::Storage => "storage",
+            Self::FolderConflict => "folder_conflict",
+            Self::FolderUnavailable => "folder_unavailable",
+            Self::IndexLimit => "index_limit",
+            Self::SourceChanged => "source_changed",
+            Self::KnowledgeBusy => "knowledge_busy",
         })
     }
 }

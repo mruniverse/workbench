@@ -1,23 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** Mirrors the fixture adapter's test hook (`window.__workbenchFixtures`). */
-type FixtureCommand =
-  | "list_projects"
-  | "get_project"
-  | "create_project"
-  | "update_project"
-  | "add_checkpoint"
-  | "list_events"
-  | "get_ui_state"
-  | "set_ui_state";
-type ErrorCode = "validation" | "not_found" | "storage";
-
-declare global {
-  interface Window {
-    __workbenchFixtures?: { failNext(command: FixtureCommand, code?: ErrorCode): void };
-  }
-}
+import type { FixtureCommand } from "../src/port/fixtures";
+import type { KnowledgeErrorCode } from "../src/port/errors";
 
 /** Dashboard order of the sample fixtures: blocked first, then least recently updated. */
 export const SAMPLE_ORDER = [
@@ -33,7 +18,7 @@ export async function openApp(page: Page, scenario: "sample" | "empty" = "sample
   await expect(page.locator("h1").first()).toBeVisible();
 }
 
-export async function failNext(page: Page, command: FixtureCommand, code: ErrorCode = "storage") {
+export async function failNext(page: Page, command: FixtureCommand, code: KnowledgeErrorCode = "storage") {
   await page.evaluate(([c, k]) => window.__workbenchFixtures?.failNext(c, k), [command, code] as const);
 }
 

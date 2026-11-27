@@ -16,7 +16,7 @@ test.describe("Projects", () => {
     await expect(heading).toBeFocused();
     await expect(page.getByText("Project created.")).toBeVisible();
     await page.getByRole("tab", { name: "Knowledge" }).click();
-    await expect(page.getByRole("tabpanel", { name: "Knowledge" })).toContainText("Knowledge is not available yet");
+    await expect(page.getByRole("tabpanel", { name: "Knowledge" }).getByRole("button", { name: "Choose folder" })).toBeVisible();
 
     await page.reload();
     await expect(page.getByRole("heading", { level: 1, name: "Projects" })).toBeVisible();

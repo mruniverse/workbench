@@ -1,12 +1,12 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { STATUS_LABEL, formatDate } from "../domain/format";
 import type { ErrorCode } from "../port/errors";
-import { PROJECT_TABS, type Project, type ProjectDetail, type ProjectEvent, type ProjectTab } from "../port/types";
+import { PROJECT_TABS, type Project, type ProjectDetail, type ProjectEvent, type ProjectTab, type WorkbenchPort } from "../port/types";
 import { EmptyProjects } from "./Dashboard";
+import { KnowledgePanel } from "./Knowledge";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
-  BookIcon,
   CheckpointIcon,
   FlagIcon,
   PencilIcon,
@@ -264,27 +264,18 @@ function ActivityPanel({ events, now, onRetry }: { events: Loadable<ProjectEvent
   );
 }
 
-function KnowledgePlaceholder() {
-  return (
-    <div className="placeholder">
-      <BookIcon />
-      <h3>Knowledge is not available yet</h3>
-      <p>
-        Linking a folder of Markdown notes to this project and searching it from here arrives in a later milestone.
-        Nothing on your disk is read yet.
-      </p>
-    </div>
-  );
-}
-
 const TAB_LABEL: Record<ProjectTab, string> = { activity: "Activity", knowledge: "Knowledge" };
 
 function ProjectTabs({
   tab,
   onTab,
   activity,
+  project,
+  knowledgePort,
 }: {
   tab: ProjectTab;
+  project: Project;
+  knowledgePort: WorkbenchPort;
   onTab: (tab: ProjectTab) => void;
   activity: ReactNode;
 }) {
@@ -326,13 +317,14 @@ function ProjectTabs({
         ))}
       </div>
       <div className="tabpanel" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-        {tab === "activity" ? activity : <KnowledgePlaceholder />}
+        {tab === "activity" ? activity : <KnowledgePanel key={project.id} projectId={project.id} projectName={project.name} archived={project.archived} port={knowledgePort} />}
       </div>
     </div>
   );
 }
 
 export function ProjectDetailPane({
+  knowledgePort,
   detail,
   events,
   tab,
@@ -347,6 +339,7 @@ export function ProjectDetailPane({
   onArchive,
   onRestore,
 }: {
+  knowledgePort: WorkbenchPort;
   detail: Loadable<ProjectDetail>;
   events: Loadable<ProjectEvent[]>;
   tab: ProjectTab;
@@ -386,7 +379,7 @@ export function ProjectDetailPane({
             onArchive={onArchive}
             onRestore={onRestore}
           />
-          <ProjectTabs tab={tab} onTab={onTab} activity={<ActivityPanel events={events} now={now} onRetry={onRetry} />} />
+          <ProjectTabs project={detail.value} knowledgePort={knowledgePort} tab={tab} onTab={onTab} activity={<ActivityPanel events={events} now={now} onRetry={onRetry} />} />
         </>
       )}
     </div>

@@ -26,7 +26,8 @@ impl Clock for SystemClock {
 }
 
 /// Schema steps; `PRAGMA user_version` stores how many have been applied.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE projects (
         id TEXT NOT NULL PRIMARY KEY,
         name TEXT NOT NULL,
@@ -56,7 +57,17 @@ const MIGRATIONS: &[&str] = &["
         selected_project_id TEXT REFERENCES projects (id),
         tab TEXT NOT NULL CHECK (tab IN ('activity', 'knowledge'))
     ) STRICT;
-"];
+",
+    "
+    CREATE TABLE knowledge_links (
+        project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        link_id TEXT NOT NULL UNIQUE,
+        canonical_root TEXT NOT NULL,
+        root_dev INTEGER NOT NULL,
+        root_ino INTEGER NOT NULL
+    ) STRICT;
+",
+];
 
 const PROJECT_SELECT: &str = "
     SELECT p.id, p.name, p.status, p.archived, p.next_step, p.blocker, p.created_at,
@@ -67,8 +78,10 @@ const PROJECT_SELECT: &str = "
 
 /// Single-connection store for one window; wrap it in a mutex to share it.
 pub struct Store {
-    conn: Connection,
-    clock: Box<dyn Clock>,
+    pub(crate) conn: Connection,
+    pub(crate) clock: Box<dyn Clock>,
+    #[cfg(unix)]
+    pub(crate) index_path: std::path::PathBuf,
 }
 
 impl Store {
@@ -82,7 +95,12 @@ impl Store {
         let mut conn = Connection::open(path)?;
         conn.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut conn)?;
-        Ok(Self { conn, clock })
+        Ok(Self {
+            conn,
+            clock,
+            #[cfg(unix)]
+            index_path: std::fs::canonicalize(path)?.with_file_name("workbench-knowledge.sqlite3"),
+        })
     }
 
     /// Lists archived (`true`) or non-archived (`false`) projects: blocked first, then least

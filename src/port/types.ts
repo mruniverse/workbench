@@ -114,4 +114,17 @@ export interface WorkbenchPort {
   listEvents(projectId: string): Promise<ProjectEvent[]>;
   getUiState(): Promise<UiState>;
   setUiState(state: UiState): Promise<void>;
+  knowledgeStatus(id: string): Promise<KnowledgeStatus>;
+  linkKnowledgeFolder(id: string): Promise<KnowledgeStatus | null>;
+  unlinkKnowledgeFolder(id: string): Promise<KnowledgeStatus>;
+  reindexKnowledge(id: string): Promise<KnowledgeStatus>;
+  searchKnowledge(id: string, query: string): Promise<KnowledgeHit[]>;
+  readKnowledgeNote(id: string, noteId: string): Promise<KnowledgeNote>;
 }
+
+export type KnowledgeStatus =
+  | { kind: "unlinked" }
+  | { kind: "not_indexed" | "unavailable"; folderName: string }
+  | { kind: "empty" | "ready"; folderName: string; indexedAt: number; noteCount: number; skippedCount: number };
+export interface KnowledgeHit { id: string; title: string; relativePath: string; heading: string | null; snippet: string }
+export interface KnowledgeNote { id: string; title: string; relativePath: string; text: string }

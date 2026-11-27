@@ -314,6 +314,7 @@ export function App({ port }: { port: WorkbenchPort }) {
             )}
             {showDetail && (
               <ProjectDetailPane
+                knowledgePort={port}
                 detail={shownDetail}
                 events={events}
                 tab={ui.tab}

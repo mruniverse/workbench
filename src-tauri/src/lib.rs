@@ -22,14 +22,22 @@ fn application<R: tauri::Runtime>(
             commands::list_events,
             commands::get_ui_state,
             commands::set_ui_state,
+            commands::knowledge_status,
+            commands::link_knowledge_folder,
+            commands::unlink_knowledge_folder,
+            commands::reindex_knowledge,
+            commands::search_knowledge,
+            commands::read_knowledge_note,
         ])
         .setup(move |app| {
             let data_dir = match data_dir {
                 Some(directory) => directory,
                 None => app.path().app_data_dir().map_err(|_| CoreError::Storage)?,
             };
-            let store = Store::open(&data_dir.join("workbench.sqlite3"), clock)?;
+            let database = data_dir.join("workbench.sqlite3");
+            let store = Store::open(&database, clock)?;
             app.manage(Mutex::new(store));
+            app.manage(commands::Knowledge::new(database));
             Ok(())
         })
 }
@@ -39,7 +47,11 @@ mod tests;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    application(tauri::Builder::default(), None, Box::new(SystemClock))
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+    application(
+        tauri::Builder::default().plugin(tauri_plugin_dialog::init()),
+        None,
+        Box::new(SystemClock),
+    )
+    .run(tauri::generate_context!())
+    .expect("error while running tauri application");
 }

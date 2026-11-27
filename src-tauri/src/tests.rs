@@ -70,6 +70,88 @@ fn call(webview: &WebviewWindow<MockRuntime>, command: &str, args: Value) -> Res
     .map(|response| response.deserialize().unwrap())
 }
 
+#[test]
+fn knowledge_roundtrip_uses_only_the_native_selection_and_relative_sources() {
+    use tauri::Manager;
+    let fixture = Fixture::new();
+    let root = fixture.dir.join("Fixture notes");
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("release.md");
+    let note = "# Release\n## Decisions\nAção de lançamento\n";
+    std::fs::write(&path, note).unwrap();
+    let app = fixture.app();
+    let window = webview(&app);
+    let a = create(&window)["id"].as_str().unwrap().to_owned();
+    let b = create(&window)["id"].as_str().unwrap().to_owned();
+    let knowledge = app.state::<super::commands::Knowledge>();
+    *knowledge.selection.lock().unwrap() = Some(root.clone());
+    let call_a = |cmd| call(&window, cmd, json!({"id": a}));
+    assert_eq!(
+        call(
+            &window,
+            "link_knowledge_folder",
+            json!({"id": a, "path": root})
+        ),
+        Err(json!({"code":"validation"}))
+    );
+    assert_eq!(
+        call_a("knowledge_status").unwrap(),
+        json!({"kind":"unlinked"})
+    );
+    assert_eq!(
+        call_a("link_knowledge_folder").unwrap(),
+        json!({"kind":"not_indexed","folderName":"Fixture notes"})
+    );
+    assert_eq!(call_a("link_knowledge_folder").unwrap(), Value::Null);
+    assert_eq!(call_a("knowledge_status").unwrap()["kind"], "not_indexed");
+    let status = call_a("reindex_knowledge").unwrap();
+    assert_eq!(status["kind"], "ready");
+    assert!(status["indexedAt"].as_i64().unwrap() > 0);
+    assert_eq!(status["noteCount"], 1);
+    assert_eq!(status["skippedCount"], 0);
+    let result = call(&window, "search_knowledge", json!({"id": a,"query":"acao"})).unwrap();
+    let hit = &result.as_array().unwrap()[0];
+    assert_eq!(hit["relativePath"], "release.md");
+    assert_eq!(hit["heading"], "Decisions");
+    assert!(!result.to_string().contains(root.to_str().unwrap()));
+    let note_id = &hit["id"];
+    assert_eq!(
+        call(
+            &window,
+            "read_knowledge_note",
+            json!({"id":b,"noteId":note_id})
+        ),
+        Err(json!({"code":"not_found"}))
+    );
+    assert_eq!(
+        call(
+            &window,
+            "read_knowledge_note",
+            json!({"id":a,"noteId":note_id})
+        )
+        .unwrap()["text"],
+        note
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), note);
+    std::fs::write(&path, "# Updated release\n").unwrap();
+    assert_eq!(
+        call(
+            &window,
+            "read_knowledge_note",
+            json!({"id":a,"noteId":note_id})
+        ),
+        Err(json!({"code":"source_changed"}))
+    );
+    assert_eq!(
+        call_a("unlink_knowledge_folder").unwrap(),
+        json!({"kind":"unlinked"})
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "# Updated release\n"
+    );
+}
+
 fn create(webview: &WebviewWindow<MockRuntime>) -> Value {
     call(
         webview,

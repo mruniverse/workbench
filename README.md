@@ -15,15 +15,28 @@ Workbench keeps a project's current status, next step and latest checkpoint toge
 - Browse a project activity timeline and see its latest checkpoint.
 - Archive projects and restore them from the Archived filter.
 - Persist projects, checkpoints and the last-opened view in a local SQLite database.
-- Search is not included in this first slice. The Knowledge tab is a placeholder; it does not read your notes yet.
+- Link one local folder of Markdown notes to a project, chosen with the macOS folder picker. Index it on demand and search it with full-text search (SQLite FTS5).
+- Read a matching note as plain text, and see when an indexed note has changed or been removed since it was indexed.
 
-This is an early, local prototype—not an AI chat app or a released RAG/MCP integration. Read-only MCP access and local hybrid retrieval are planned follow-on work, not current features.
+This is an early, local prototype—not an AI chat app or a released RAG/MCP integration. Lexical search over linked folders is implemented. Vector embeddings, hybrid ranking and a read-only MCP server are planned follow-on work, not current features.
+
+## Knowledge search
+
+![Workbench Knowledge tab in the browser preview: the Field Notes App project has one indexed folder of sample notes, and a search for "release" returns the Release notes result with its relative path docs/release.md and a text snippet](docs/media/knowledge-search.png)
+
+*Browser preview with fictional notes, not the macOS app.*
+
+- Each project links at most one folder. Folders of different projects cannot overlap: parent, child and identical folders are refused.
+- Indexing is explicit (Index folder / Reindex). There is no file monitoring.
+- The source folder is read-only. Only `.md` files are indexed, up to 256 KiB per note, 1,000 notes, 32 MiB in total, folder depth 32 and 25,000 entries. Hidden folders, `node_modules`, symlinks, hardlinks and non-UTF-8 files are skipped and counted.
+- Search ignores accents: `acao` finds `Ação`. Terms are matched literally, not as query operators, with at most 200 characters and 8 terms.
+- Results show the note title, heading, relative path and a text snippet. Notes are shown as plain text; HTML and links are not rendered.
 
 ## Runtime status
 
 | Environment | Status |
 |---|---|
-| Current app, Intel x86_64, macOS 26.3.2 | App launched; project creation, checkpoint save and persistence after relaunch manually exercised |
+| Current app, Intel x86_64, macOS 26.3.2 | App launched; project creation, checkpoint save and persistence after relaunch manually exercised; Knowledge folder selection, indexing, search, reading and relaunch manually exercised, including a folder under `~/Documents` |
 | Current app, Universal binary | x86_64 + arm64 slices built; `lipo` and ad-hoc signature checks pass; only x86_64 runtime-tested |
 | Current app, Apple Silicon arm64 | Not yet runtime-tested |
 | Mach-O deployment metadata | x86_64 10.13, arm64 11.0; runtime at either floor is untested |
@@ -46,20 +59,20 @@ npm run tauri -- dev
 
 ## Data and privacy
 
-The desktop app stores project metadata, checkpoints and view state in its application data directory. The current slice does not index or transmit project notes. No account, remote sync or AI provider is connected. The database is not encrypted by the app; rely on macOS account and disk security. There is no in-app backup/export yet. If/when an MCP client is added, Workbench will make project access opt-in and explain that the connected AI client can pass requested snippets to an external provider.
+The desktop app stores project metadata, checkpoints and view state in its application data directory. Knowledge is indexed locally into a separate, derived SQLite file, `workbench-knowledge.sqlite3`, next to the app database. Indexed text is not sent to any network service or AI provider, and no account, remote sync or AI provider is connected. Unlinking or replacing a folder removes its rows from the index, but SQLite may keep freed pages in the file until it is compacted. Deleting `workbench-knowledge.sqlite3` removes all indexed content; reindex the folders to rebuild it. Neither database is encrypted by the app; rely on macOS account and disk security. There is no in-app backup/export yet. If/when an MCP client is added, Workbench will make project access opt-in and explain that the connected AI client can pass requested snippets to an external provider.
 
-The public screenshot uses fictional sample content. Do not add private project notes, absolute home-directory paths, databases, credentials or real client data to public fixtures or media.
+The public screenshots use fictional sample content. Do not add private project notes, absolute home-directory paths, databases, credentials or real client data to public fixtures or media.
 
 ## Product direction
 
 1. A dependable project dashboard and resumable checkpoints.
-2. Explicitly linked, read-only Markdown knowledge with source-backed search.
-3. A local, read-only MCP server over the same retrieval core, followed by evaluation of lexical, vector and hybrid search.
+2. Explicitly linked, read-only Markdown knowledge with source-backed full-text search (implemented; see above).
+3. Evaluation of vector and hybrid retrieval against a small fictional query set, and a local, read-only MCP server over the same retrieval core.
 4. Optional web preview with fixtures; sync, iPhone and in-app chat remain separate future decisions.
 
 ## Architecture
 
-React + TypeScript provide the desktop UI. Tauri 2 hosts it on macOS; a Rust core owns SQLite persistence and transactions. The UI talks through a narrow typed port, implemented by a native adapter and a fixture adapter for browser tests. The permission capability is empty; future filesystem access belongs in explicit, narrow Rust commands rather than unrestricted WebView APIs.
+React + TypeScript provide the desktop UI. Tauri 2 hosts it on macOS; a Rust core owns SQLite persistence and transactions. The UI talks through a narrow typed port, implemented by a native adapter and a fixture adapter for browser tests. The permission capability is empty. Knowledge folder access goes through narrow Rust commands, and the folder path comes from the native picker, never from the WebView.
 
 ## Architecture and testing
 

@@ -1,11 +1,20 @@
-use std::sync::Mutex;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, TryLockError},
+};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tauri::ipc::{InvokeBody, Request};
+use tauri::{
+    AppHandle, Runtime, State,
+    ipc::{InvokeBody, Request},
+};
+#[cfg(not(test))]
+use tauri_plugin_dialog::DialogExt;
 use wb_core::{
     CoreError, Event, EventPayload, NewProject, Project, ProjectPatch, Result, Status, Store,
     UiState,
 };
+use wb_core::{KnowledgeHit, KnowledgeNote, KnowledgeStatus, SystemClock};
 
 pub(crate) type Database = Mutex<Store>;
 
@@ -311,4 +320,147 @@ pub(crate) fn create_project(
             blocker: input.blocker.unwrap_or_default(),
         })
         .map(Into::into)
+}
+
+pub(crate) struct Knowledge {
+    database: PathBuf,
+    gate: Arc<Mutex<()>>,
+    #[cfg(test)]
+    pub(crate) selection: Arc<Mutex<Option<PathBuf>>>,
+}
+
+impl Knowledge {
+    pub(crate) fn new(database: PathBuf) -> Self {
+        Self {
+            database,
+            gate: Arc::new(Mutex::new(())),
+            #[cfg(test)]
+            selection: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let gate = Arc::clone(&self.gate);
+        let database = self.database.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _permit = gate.try_lock().map_err(|error| match error {
+                TryLockError::WouldBlock => CoreError::KnowledgeBusy,
+                TryLockError::Poisoned(_) => CoreError::Storage,
+            })?;
+            // No filesystem scan or native dialog holds the project UI's Store mutex.
+            let mut store = Store::open(&database, Box::new(SystemClock))?;
+            operation(&mut store)
+        })
+        .await
+        .map_err(|_| CoreError::Storage)?
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchKnowledgeArgs {
+    id: String,
+    query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReadKnowledgeArgs {
+    id: String,
+    note_id: String,
+}
+
+#[tauri::command]
+pub(crate) async fn knowledge_status(
+    knowledge: State<'_, Knowledge>,
+    request: Request<'_>,
+) -> Result<KnowledgeStatus> {
+    let ProjectArgs { id } = arguments(&request)?;
+    knowledge
+        .run(move |store| store.knowledge_status(&id))
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn link_knowledge_folder<R: Runtime>(
+    knowledge: State<'_, Knowledge>,
+    request: Request<'_>,
+    app: AppHandle<R>,
+) -> Result<Option<KnowledgeStatus>> {
+    let ProjectArgs { id } = arguments(&request)?;
+    #[cfg(test)]
+    let selection = Arc::clone(&knowledge.selection);
+    knowledge
+        .run(move |store| {
+            if store.get_project(&id)?.archived {
+                return Err(CoreError::Validation);
+            }
+            #[cfg(not(test))]
+            let path = {
+                use tauri::Manager;
+                let mut picker = app.dialog().file().set_title("Choose a Knowledge folder");
+                if let Some(window) = app.get_webview_window("main") {
+                    picker = picker.set_parent(&window);
+                }
+                picker
+                    .blocking_pick_folder()
+                    .map(|file| file.into_path().map_err(|_| CoreError::Validation))
+                    .transpose()?
+            };
+            #[cfg(test)]
+            let path = {
+                let _ = app;
+                selection.lock().map_err(|_| CoreError::Storage)?.take()
+            };
+            path.map(|folder| store.link_knowledge_folder(&id, &folder))
+                .transpose()
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn unlink_knowledge_folder(
+    knowledge: State<'_, Knowledge>,
+    request: Request<'_>,
+) -> Result<KnowledgeStatus> {
+    let ProjectArgs { id } = arguments(&request)?;
+    knowledge
+        .run(move |store| store.unlink_knowledge_folder(&id))
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn reindex_knowledge(
+    knowledge: State<'_, Knowledge>,
+    request: Request<'_>,
+) -> Result<KnowledgeStatus> {
+    let ProjectArgs { id } = arguments(&request)?;
+    knowledge
+        .run(move |store| store.reindex_knowledge(&id))
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn search_knowledge(
+    knowledge: State<'_, Knowledge>,
+    request: Request<'_>,
+) -> Result<Vec<KnowledgeHit>> {
+    let SearchKnowledgeArgs { id, query } = arguments(&request)?;
+    knowledge
+        .run(move |store| store.search_knowledge(&id, &query))
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn read_knowledge_note(
+    knowledge: State<'_, Knowledge>,
+    request: Request<'_>,
+) -> Result<KnowledgeNote> {
+    let ReadKnowledgeArgs { id, note_id } = arguments(&request)?;
+    knowledge
+        .run(move |store| store.read_knowledge_note(&id, &note_id))
+        .await
 }

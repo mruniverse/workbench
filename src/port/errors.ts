@@ -1,36 +1,37 @@
 export const ERROR_CODES = ["validation", "not_found", "storage"] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
-/** Stable, content-free error raised by every port implementation. */
-export class PortError extends Error {
-  readonly code: ErrorCode;
+const KNOWLEDGE_ERROR_CODES = [
+  ...ERROR_CODES,
+  "folder_conflict", "folder_unavailable", "index_limit", "source_changed", "knowledge_busy",
+] as const;
+export type KnowledgeErrorCode = (typeof KNOWLEDGE_ERROR_CODES)[number];
 
-  constructor(code: ErrorCode) {
+/** Stable, content-free error raised by a port implementation. */
+export class PortError<Code extends KnowledgeErrorCode = ErrorCode> extends Error {
+  constructor(readonly code: Code) {
     super(code);
     this.name = "PortError";
-    this.code = code;
   }
 }
 
-function isErrorCode(value: unknown): value is ErrorCode {
-  return typeof value === "string" && (ERROR_CODES as readonly string[]).includes(value);
+function normalize<Code extends KnowledgeErrorCode>(
+  error: unknown, accepted: readonly Code[], fallback: Code,
+): PortError<Code> {
+  const fields = error && typeof error === "object" ? error as Record<string, unknown> : {};
+  for (const candidate of [error, fields.code, fields.kind, fields.type]) {
+    const code = accepted.find((value) => value === candidate);
+    if (code) return new PortError(code);
+  }
+  return new PortError(fallback);
 }
 
-/**
- * Normalizes anything thrown by a data source into a PortError.
- *
- * @param error a rejected IPC value: a bare code, an object carrying `code`/`kind`, or anything else
- * @returns the matching PortError; unrecognized values become `storage` so no raw text reaches the UI
- */
+/** Normalizes project errors to the original project contract, without exposing raw messages. */
 export function toPortError(error: unknown): PortError {
-  if (error instanceof PortError) return error;
-  if (isErrorCode(error)) return new PortError(error);
-  if (error && typeof error === "object") {
-    const record = error as Record<string, unknown>;
-    for (const key of ["code", "kind", "type"]) {
-      const value = record[key];
-      if (isErrorCode(value)) return new PortError(value);
-    }
-  }
-  return new PortError("storage");
+  return normalize(error, ERROR_CODES, "storage");
+}
+
+/** Normalizes Knowledge errors separately so project forms do not handle folder-specific states. */
+export function toKnowledgeError(error: unknown): PortError<KnowledgeErrorCode> {
+  return normalize(error, KNOWLEDGE_ERROR_CODES, "storage");
 }

@@ -179,7 +179,37 @@ fn reopening_the_database_restores_projects_events_and_ui_state() {
         .raw()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
+}
+
+#[test]
+fn version_one_projects_upgrade_without_opening_the_derived_index() {
+    let fx = Fixture::new("upgrade-knowledge");
+    let mut store = fx.open();
+    let project = store.create_project(&new_project("Atlas")).unwrap();
+    store
+        .add_checkpoint(&project.id, "Before migration", Some("Review sources"))
+        .unwrap();
+    drop(store);
+    fx.raw()
+        .execute_batch("DROP TABLE IF EXISTS knowledge_links; PRAGMA user_version = 1;")
+        .unwrap();
+    let index = fx.db_path().with_file_name("workbench-knowledge.sqlite3");
+    std::fs::write(&index, b"not a database").unwrap();
+
+    let mut reopened = fx.open();
+    let migrated = reopened.get_project(&project.id).unwrap();
+    assert_eq!(migrated.next_step, "Review sources");
+    assert_eq!(migrated.last_checkpoint.unwrap().text, "Before migration");
+    reopened
+        .add_checkpoint(&project.id, "After migration", None)
+        .unwrap();
+    let rows: u32 = fx
+        .raw()
+        .query_row("SELECT count(*) FROM knowledge_links", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+    assert_eq!(std::fs::read(index).unwrap(), b"not a database");
 }
 
 #[test]
@@ -590,7 +620,7 @@ fn ui_state_restores_selection_and_falls_back_to_dashboard_when_archived_or_miss
 fn opening_a_database_from_a_newer_schema_fails_with_storage() {
     let fx = Fixture::new("newer-schema");
     drop(fx.open());
-    fx.raw().pragma_update(None, "user_version", 2).unwrap();
+    fx.raw().pragma_update(None, "user_version", 3).unwrap();
     assert_eq!(
         Store::open(&fx.db_path(), Box::new(TestClock(fx.time.clone()))).err(),
         Some(CoreError::Storage)

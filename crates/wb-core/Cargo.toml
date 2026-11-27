@@ -10,5 +10,10 @@ description = "Local SQLite core for Workbench: projects, activity events and UI
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 
+[target.'cfg(unix)'.dependencies]
+sha2 = "0.11"
+# Safe descriptor-relative traversal; std has no openat/directory-stream equivalent.
+rustix = { version = "1.1.6", features = ["fs"] }
+
 [dev-dependencies]
 serde_json = "1"

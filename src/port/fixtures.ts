@@ -7,7 +7,7 @@ import {
   validateCheckpointFields,
   validateProjectFields,
 } from "../domain/projects";
-import { PortError, type ErrorCode } from "./errors";
+import { PortError, type KnowledgeErrorCode } from "./errors";
 import { EMPTY_SEED, FIXTURE_NOW, SAMPLE_SEED, type FixtureSeed, type StoredProject } from "./fixture-data";
 import {
   DEFAULT_UI_STATE,
@@ -18,6 +18,9 @@ import {
   type ProjectEvent,
   type UiState,
   type WorkbenchPort,
+  type KnowledgeStatus,
+  type KnowledgeHit,
+  type KnowledgeNote,
 } from "./types";
 
 /**
@@ -33,12 +36,20 @@ export type FixtureCommand =
   | "add_checkpoint"
   | "list_events"
   | "get_ui_state"
-  | "set_ui_state";
+  | "set_ui_state"
+  | "knowledge_status"
+  | "link_knowledge_folder"
+  | "unlink_knowledge_folder"
+  | "reindex_knowledge"
+  | "search_knowledge"
+  | "read_knowledge_note";
 
 /** Test hooks exposed on `window.__workbenchFixtures` in fixture mode only. */
 export interface FixtureControls {
   /** The next call to `command` rejects with `code` before touching any data. */
-  failNext(command: FixtureCommand, code?: ErrorCode): void;
+  failNext(command: FixtureCommand, code?: KnowledgeErrorCode): void;
+  setKnowledgeSource(projectId: string, source: string | null): void;
+  cancelNextFolderChoice(): void;
 }
 
 declare global {
@@ -47,11 +58,19 @@ declare global {
   }
 }
 
+interface FixtureKnowledge {
+  status: Exclude<KnowledgeStatus, { kind: "unlinked" }>;
+  source: string | null;
+  indexedSource: string | null;
+  hit: KnowledgeHit | null;
+}
+
 interface FixtureState extends FixtureSeed {
   version: 1;
   clock: number;
   nextId: number;
   uiState: UiState;
+  knowledge?: Record<string, FixtureKnowledge>;
 }
 
 const STORAGE_KEY = "workbench.fixtures.v1";
@@ -92,12 +111,19 @@ function isUiState(value: unknown): value is UiState {
 
 export function createFixturePort(scenario: string | null): WorkbenchPort {
   const state = loadState(scenario);
-  const pendingFailures = new Map<FixtureCommand, ErrorCode>();
+  const pendingFailures = new Map<FixtureCommand, KnowledgeErrorCode>();
+  const knowledge = state.knowledge = state.knowledge ?? {};
+  let cancelChoice = false;
 
   window.__workbenchFixtures = {
     failNext(command, code = "storage") {
       pendingFailures.set(command, code);
     },
+    setKnowledgeSource(projectId, source) {
+      if (knowledge[projectId]) knowledge[projectId].source = source;
+      persist();
+    },
+    cancelNextFolderChoice() { cancelChoice = true; },
   };
 
   const persist = () => {
@@ -139,6 +165,17 @@ export function createFixturePort(scenario: string | null): WorkbenchPort {
   });
 
   const newId = (prefix: string) => `${prefix}-${state.nextId++}`;
+  const requireActive = (id: string) => {
+    if (find(id).archived) throw new PortError("validation");
+  };
+  const linked = (id: string) => {
+    find(id);
+    const entry = knowledge[id];
+    if (!entry) throw new PortError("not_found");
+    if (entry.status.kind === "unavailable") throw new PortError("folder_unavailable");
+    return entry;
+  };
+  const normalize = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
   return {
     kind: "fixtures",
@@ -245,6 +282,68 @@ export function createFixturePort(scenario: string | null): WorkbenchPort {
       if (!isUiState(next)) throw new PortError("validation");
       state.uiState = { ...next };
       persist();
+    },
+    async knowledgeStatus(id) {
+      guard("knowledge_status");
+      find(id);
+      return knowledge[id]?.status ?? { kind: "unlinked" };
+    },
+    async linkKnowledgeFolder(id) {
+      guard("link_knowledge_folder");
+      requireActive(id);
+      if (cancelChoice) { cancelChoice = false; return null; }
+      const status = { kind: "not_indexed", folderName: "Sample notes" } as const;
+      knowledge[id] = {
+        status,
+        source: "# Release notes\n\nCheck the release checklist.\n\n<img src=placeholder>",
+        indexedSource: null,
+        hit: null,
+      };
+      persist();
+      return status;
+    },
+    async unlinkKnowledgeFolder(id) {
+      guard("unlink_knowledge_folder");
+      requireActive(id);
+      delete knowledge[id];
+      persist();
+      return { kind: "unlinked" };
+    },
+    async reindexKnowledge(id) {
+      guard("reindex_knowledge");
+      requireActive(id);
+      const entry = linked(id);
+      const { source } = entry;
+      const indexedAt = tick();
+      const hit: KnowledgeHit | null = source === null ? null : {
+        id: newId("note"), title: source.match(/^# (.*)$/m)?.[1] ?? "Release notes",
+        relativePath: "docs/release.md", heading: null,
+        snippet: source.split("\n").find((line) => line.trim() && !line.startsWith("#")) ?? "",
+      };
+      entry.status = {
+        kind: hit ? "ready" : "empty", folderName: entry.status.folderName,
+        indexedAt, noteCount: hit ? 1 : 0, skippedCount: 0,
+      };
+      entry.hit = hit;
+      entry.indexedSource = source;
+      persist();
+      return entry.status;
+    },
+    async searchKnowledge(id, query) {
+      guard("search_knowledge");
+      const entry = linked(id);
+      const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
+      if (Array.from(query).length > 200 || terms.length > 8) throw new PortError("validation");
+      if (entry.status.kind !== "ready" || !entry.hit || !entry.indexedSource || !terms.length) return [];
+      const text = normalize(entry.indexedSource);
+      return terms.every((term) => text.includes(term)) ? [structuredClone(entry.hit)] : [];
+    },
+    async readKnowledgeNote(id, noteId): Promise<KnowledgeNote> {
+      guard("read_knowledge_note");
+      const { hit, source, indexedSource } = linked(id);
+      if (!hit || hit.id !== noteId) throw new PortError("not_found");
+      if (source === null || source !== indexedSource) throw new PortError("source_changed");
+      return { id: hit.id, title: hit.title, relativePath: hit.relativePath, text: source };
     },
   };
 }
